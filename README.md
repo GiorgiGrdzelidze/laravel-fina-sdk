@@ -10,7 +10,8 @@ A production-ready Laravel SDK for the **FINA Web API v10.0** (10.0.20261106). H
 
 | SDK release | FINA Web API it follows | What changed |
 |---|---|---|
-| **0.3.x** (current) | **10.0** (10.0.20261106) | all 154 documented methods: loyalty, advanced production, service consumption, customer order fulfilment; `waybill_status`, `ref_id`, `add_fields` on reads; `tenant_key`; token lifetime from `valid_to` |
+| **0.4.x** (current) | **10.0** (10.0.20261106) | same methods as 0.3.x; no request follows a redirect, `authenticate` and the connection have limits of their own, `requestRaw()` returns FINA's answer untouched |
+| 0.3.x | 10.0 (10.0.20261106) | all 154 documented methods: loyalty, advanced production, service consumption, customer order fulfilment; `waybill_status`, `ref_id`, `add_fields` on reads; `tenant_key`; token lifetime from `valid_to` |
 | 0.2.x | 8.0 (8.0.20260303) | all 138 documented methods, typed documents, write safety |
 | 0.1.2 – 0.1.3 | 8.0 | 18 endpoints new since 6.0 |
 | 0.1.0 – 0.1.1 | 6.0 | first release |
