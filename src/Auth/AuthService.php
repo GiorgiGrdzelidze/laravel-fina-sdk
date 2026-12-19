@@ -38,7 +38,7 @@ final readonly class AuthService
         $url = $this->client->prefix('authentication').'/authenticate';
 
         try {
-            $response = $this->client->http()
+            $response = $this->client->http(timeout: $this->client->authTimeout())
                 ->post($url, [
                     'login' => $this->client->login(),
                     'password' => $this->client->password(),
@@ -48,6 +48,11 @@ final readonly class AuthService
             $status = $e->response?->status() ?? 0;
             $body = $e->response?->body();
             throw new FinaHttpException($status, $body, $e);
+        }
+
+        // not followed: the login and password would go wherever the answer points
+        if ($response->redirect()) {
+            throw new FinaHttpException($response->status(), $response->body());
         }
 
         $data = $response->json();

@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+Transport safety. No endpoint, payload or DTO changes.
+
+### Added
+- `FinaClient::requestRaw($method, $url, $data = [], $timeout = null)`: FINA's answer as it came, an `Illuminate\Http\Client\Response` with the status, headers and body untouched. It logs in, renews a refused token once, retries reads and sends a write once, like `request()`, but turns no status and no `ex` into an exception, and after the last retry returns the failed answer instead of throwing; a `401` is not retried by the transport, the new login answers it. Only a failure to get any answer throws (`ConnectionException`), or a login that fails.
+- `fina.connect_timeout` / `FINA_CONNECT_TIMEOUT` (default 10, the HTTP client's own default): seconds to wait for the connection, never longer than the request's own timeout. It is now set on every request, so a connect timeout an application set through `Http::globalOptions()` no longer applies to FINA; set `FINA_CONNECT_TIMEOUT` instead.
+- `fina.auth_timeout` / `FINA_AUTH_TIMEOUT` (default 30): seconds one try of `authenticate` may take, never longer than `fina.timeout`. `FinaClient::timeout()`, `connectTimeout()`, `authTimeout()` return what is in force for a request with no limit of its own.
+- `FinaClient::http()` takes an optional `$timeout` for one request and `$throw` (false: failed answers are returned after the retries).
+
+### Changed
+- **No request follows a redirect.** A `3xx` is thrown as a `FinaHttpException` with that status, from `authenticate` too (`requestRaw()` returns it). Before, the HTTP client followed it: a `307`/`308` answer to `authenticate` re-sent the login and password to the address in `Location`, a `307`/`308` answer to a write sent the document a second time, with the `tenant_key` header, and a redirected read came back as that other address's answer. Code that calls `FinaClient::http()` itself now gets a `3xx` back as a response that is not `failed()`. An application that relied on FINA redirecting (an old host name, http to https) must set `FINA_BASE_URL` to the final address.
+- **`authenticate` waits `auth_timeout` (30 s) instead of `timeout` (120 s).** With the default two tries a login against a FINA that accepts the connection and never answers ends after about a minute, not four. A config published before this release has no `auth_timeout` key and gets the same 30.
+- A `timeout`, `connect_timeout` or `auth_timeout` that is missing, empty, zero or negative is the default (120, 10, 30), never "no limit". Before, `FINA_TIMEOUT=0` switched the limit off.
+
+### Fixed
+- The `401` renewal dropped whatever token was cached at that moment. When another process had already logged in, its fresh token was thrown away and a second login made, and with several workers each could undo the other's. The cached token is now dropped only while it is still the one FINA refused; otherwise the newer one is used.
+
 ## [0.3.0] - 2026-11-27
 
 Alignment with the FINA WEB API 10.0 documentation (10.0.20261106). All 154 documented methods are reachable, 16 of them new; `PdfParityTest` now checks the 10.0 table of contents. A payload built without the new fields sends the same bytes as 0.2.5 (pinned by a test against output captured from 0.2.5). None of the new write methods (`saveLoyaltyCustomer`, `saveLoyaltyGroup`, `saveLoyaltyBonusPoint`, `saveDocAdvProduction`, `saveDocDiscountOperation`, `fulfillmentCustomerOrder`) was called against a real FINA; they are tested against the document's examples only.

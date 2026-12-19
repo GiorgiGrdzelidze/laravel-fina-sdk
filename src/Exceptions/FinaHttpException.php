@@ -11,7 +11,7 @@ namespace Fina\Sdk\Laravel\Exceptions;
 use Throwable;
 
 /**
- * Thrown when an HTTP request to the FINA API fails (network error, 4xx/5xx).
+ * Thrown when an HTTP request to the FINA API fails (network error, 4xx/5xx, or a redirect, which is never followed).
  *
  * Exposes the HTTP status code and raw response body for debugging.
  */

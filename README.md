@@ -111,7 +111,7 @@ Existing endpoints are unchanged -- the upgrade is fully backwards-compatible.
 | Feature | Description |
 |---|---|
 | **Auto-authentication** | Fetches, caches (until an hour before `valid_to`, read as UTC, at most ~35h), and transparently refreshes tokens on 401 |
-| **Configurable HTTP** | Timeout, retry count, and retry delay via `.env` |
+| **Configurable HTTP** | Timeout, connect timeout, a limit of its own for the login, retry count and retry delay via `.env`. Redirects are never followed |
 | **8 API clients** | Customers, Vendors, Products, Documents, Loyalty, Reference, Journals, Reporting |
 | **Chunked reporting** | Splits large date ranges into windows, merges, drops operations already delivered by an earlier window (`id+version`), keeps every line of multi-line journals |
 | **Typed DTOs** | `readonly` classes with `fromArray()` factories for all responses |
@@ -182,7 +182,9 @@ php artisan vendor:publish --tag=fina-config
 | `FINA_PASSWORD` | *(required)* | API password |
 | `FINA_TENANT_KEY` | *(empty)* | MultiTenant FINA only: sent as the `tenant_key` header on every request, authenticate included. Empty: no header |
 | `FINA_TIMEOUT` | `120` | HTTP timeout (seconds) |
-| `FINA_RETRY_TIMES` | `2` | Retries on transient failure (reads only) |
+| `FINA_CONNECT_TIMEOUT` | `10` | Seconds to wait for FINA to accept the connection; never longer than the request's own timeout. Takes the place of a connect timeout set through `Http::globalOptions()` |
+| `FINA_AUTH_TIMEOUT` | `30` | Seconds one try of `authenticate` may take; never longer than `FINA_TIMEOUT` |
+| `FINA_RETRY_TIMES` | `2` | Tries of a read on transient failure: `2` is one repeat, `0` or `1` none. A write is sent once |
 | `FINA_RETRY_SLEEP_MS` | `300` | Delay between retries (ms) |
 | `FINA_TOKEN_TTL` | `126000` | Token cache lifetime (seconds, ~35h). When `authenticate` returns `valid_to`, the token is dropped an hour before it, never later than this; a `valid_to` already past or less than an hour away keeps it 60 seconds |
 | `FINA_DOC_TYPES_TTL` | `3600` | Doc-types cache lifetime (seconds) |
@@ -764,7 +766,7 @@ All exceptions extend `FinaException` (a `RuntimeException`):
 ```
 FinaException
   ├── FinaConfigException      -- missing base_url, login, or password
-  ├── FinaHttpException        -- HTTP 4xx/5xx ($status, $body)
+  ├── FinaHttpException        -- HTTP 3xx/4xx/5xx ($status, $body)
   ├── FinaRemoteException      -- FINA returned non-null 'ex' ($ex)
   └── FinaValidationException  -- payload failed validation ($errors)
 ```
@@ -795,11 +797,30 @@ try {
 
 When a request gets a `401`, the SDK automatically:
 
-1. Clears the cached token
+1. Clears the cached token, unless another process has replaced it meanwhile (then that token is used and no login is made)
 2. Fetches a fresh token
 3. Retries the request **once**
 
 If the retry also fails, a `FinaHttpException` is thrown.
+
+### Redirects
+
+No request follows a redirect. A `3xx` from FINA, or from anything standing in front of it, is thrown as a `FinaHttpException` with that status by every method except `requestRaw()`, which returns it. Following a `307`/`308` would send the request again to wherever the answer points: the document of a write a second time, the `tenant_key` header, and from `authenticate` the login and password. An unfollowed `3xx` must not read as an empty success either. If your FINA moved, change `FINA_BASE_URL`.
+
+### The answer as it came
+
+`request()` parses the body and throws on an error status. When the body has to be passed on untouched (a proxy, an export, a byte-for-byte comparison), use `requestRaw()`:
+
+```php
+$answer = app('fina')->requestRaw('get', '/api/operation/getProductsRest', timeout: 20);
+
+$answer->status();   // FINA's status, 4xx and 5xx included
+$answer->body();     // FINA's bytes: 12.5000 stays 12.5000
+```
+
+It logs in and renews a refused token like `request()`, retries reads and never repeats a write, and returns the `Illuminate\Http\Client\Response` whatever its status; a `3xx` is returned, not followed. It checks neither the status nor `ex`: that is the caller's. Only a failure to get any answer throws (the HTTP client's own exception, `Illuminate\Http\Client\ConnectionException` on a current Laravel), or a login that fails.
+
+`timeout` bounds one try, not the call. A call is at most `FINA_RETRY_TIMES` tries, a login when no token is cached (`FINA_AUTH_TIMEOUT` a try), and the same once more after a `401`. Code that must answer within a fixed time keeps its own deadline: log in first with `auth()->token()`, then pass what is left as `timeout` and set `retry_times` to `0` on the client it uses.
 
 ### Retries and writes
 
@@ -858,7 +879,8 @@ composer ci
 | `Pdf10ResponseFieldsTest` | 13 | | 10.0 response fields on existing DTOs; absent fields stay `null` |
 | `Pdf10PayloadsTest` | 37 | | 10.0 payloads and request fields; existing payloads byte-identical to 0.2.5 |
 | `TokenLifetimeAndTenantTest` | 47 | | `valid_to` (UTC) cache lifetime in three app zones, `tenant_key` header, validation and cache isolation |
-| **Total** | **343** | **1550** | |
+| `TransportSafetyTest` | 8 | | No redirect followed, login and connect limits, token renewal across processes, `requestRaw()` |
+| **Total** | **351** | **1622** | |
 
 ### Live integration suite (read-only)
 

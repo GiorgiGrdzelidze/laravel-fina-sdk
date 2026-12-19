@@ -22,6 +22,8 @@ abstract class TestCase extends OrchestraTestCase
         $app['config']->set('fina.login', 'test_user');
         $app['config']->set('fina.password', 'test_pass');
         $app['config']->set('fina.timeout', 10);
+        $app['config']->set('fina.connect_timeout', 10);
+        $app['config']->set('fina.auth_timeout', 30);
         $app['config']->set('fina.retry_times', 0);
         $app['config']->set('fina.retry_sleep_ms', 0);
         $app['config']->set('fina.token_cache_ttl_seconds', 3600);

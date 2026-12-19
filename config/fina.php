@@ -32,6 +32,10 @@ return [
      |--------------------------------------------------------------------------
      */
     'timeout' => (int) env('FINA_TIMEOUT', 120),
+    // Seconds to wait for FINA to accept the connection.
+    'connect_timeout' => (int) env('FINA_CONNECT_TIMEOUT', 10),
+    // Seconds one try of authenticate may take; never longer than `timeout`.
+    'auth_timeout' => (int) env('FINA_AUTH_TIMEOUT', 30),
     'retry_times' => (int) env('FINA_RETRY_TIMES', 2),
     'retry_sleep_ms' => (int) env('FINA_RETRY_SLEEP_MS', 300),
 

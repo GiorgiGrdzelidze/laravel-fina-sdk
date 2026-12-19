@@ -12,6 +12,7 @@ use Fina\Sdk\Laravel\Auth\AuthService;
 use Fina\Sdk\Laravel\Auth\TokenStore;
 use Fina\Sdk\Laravel\Exceptions\FinaConfigException;
 use Fina\Sdk\Laravel\Exceptions\FinaHttpException;
+use Fina\Sdk\Laravel\Exceptions\FinaRemoteException;
 use Fina\Sdk\Laravel\FinaSdkServiceProvider;
 use Fina\Sdk\Laravel\Operation\CustomersApi;
 use Fina\Sdk\Laravel\Operation\DocumentsApi;
@@ -27,6 +28,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Throwable;
 
 /**
  * Central client for the FINA Web API.
@@ -158,23 +160,63 @@ final class FinaClient
     }
 
     /**
-     * Create a pre-configured HTTP client instance.
+     * Seconds a request may take: `timeout`, or 120 when it is missing or below 1.
+     */
+    public function timeout(): int
+    {
+        $timeout = (int) ($this->config['timeout'] ?? 0);
+
+        return $timeout >= 1 ? $timeout : 120;
+    }
+
+    /**
+     * Seconds to wait for FINA to accept the connection: `connect_timeout`, or 10 when it is missing or below 1,
+     * and never longer than `timeout`.
+     */
+    public function connectTimeout(): int
+    {
+        $timeout = (int) ($this->config['connect_timeout'] ?? 0);
+
+        return min($timeout >= 1 ? $timeout : 10, $this->timeout());
+    }
+
+    /**
+     * Seconds one try of authenticate may take: `auth_timeout`, or 30 when it is missing or below 1, and never
+     * longer than `timeout`. A login is one short answer; it does not get the patience of a report.
+     */
+    public function authTimeout(): int
+    {
+        $timeout = (int) ($this->config['auth_timeout'] ?? 0);
+
+        return min($timeout >= 1 ? $timeout : 30, $this->timeout());
+    }
+
+    /**
+     * Create a pre-configured HTTP client instance. It never follows a redirect: a 3xx comes back as the answer,
+     * so a request's body, the tenant key or a login's password is not sent on to wherever the answer points.
      *
      * @param  string|null  $token  Optional bearer token to attach.
+     * @param  int|null  $timeout  Seconds this request may take; null uses `timeout`.
+     * @param  bool  $throw  False: after the last retry a failed answer is returned instead of thrown, and a 401 is
+     *                       not retried at all (a new login answers it, not a repeat).
      */
-    public function http(?string $token = null, bool $retry = true): PendingRequest
+    public function http(?string $token = null, bool $retry = true, ?int $timeout = null, bool $throw = true): PendingRequest
     {
-        $timeout = (int) ($this->config['timeout'] ?? 120);
+        $timeout = $timeout !== null && $timeout >= 1 ? $timeout : $this->timeout();
         $retryTimes = (int) ($this->config['retry_times'] ?? 2);
         $retrySleepMs = (int) ($this->config['retry_sleep_ms'] ?? 300);
 
         $req = Http::acceptJson()
             ->asJson()
             ->timeout($timeout)
+            ->connectTimeout(min($this->connectTimeout(), $timeout))
+            ->withoutRedirecting()
             ->baseUrl($this->baseUrl());
 
         if ($retry && $retryTimes > 0) {
-            $req = $req->retry($retryTimes, $retrySleepMs);
+            $req = $throw
+                ? $req->retry($retryTimes, $retrySleepMs)
+                : $req->retry($retryTimes, $retrySleepMs, fn (?Throwable $e): bool => $e !== null && ! ($e instanceof RequestException && $e->response->status() === 401), throw: false);
         }
 
         if ($token) {
@@ -215,7 +257,7 @@ final class FinaClient
         $token = $this->auth()->token();
 
         try {
-            $resp = $this->send($method, $url, $token, $data)->throw();
+            $resp = $this->answered($this->send($method, $url, $token, $data)->throw());
 
             return is_array($resp->json()) ? $resp->json() : [];
         } catch (RequestException $e) {
@@ -223,11 +265,10 @@ final class FinaClient
 
             if ($status === 401) {
                 // Refresh token and retry once
-                $this->auth()->forgetToken();
-                $newToken = $this->auth()->token();
+                $newToken = $this->renewedToken($token);
 
                 try {
-                    $resp = $this->send($method, $url, $newToken, $data)->throw();
+                    $resp = $this->answered($this->send($method, $url, $newToken, $data)->throw());
 
                     return is_array($resp->json()) ? $resp->json() : [];
                 } catch (RequestException $e2) {
@@ -245,6 +286,55 @@ final class FinaClient
     }
 
     /**
+     * Send an authorized request and return FINA's answer as it came: status, headers and body, nothing parsed and
+     * no status turned into an exception. A 401 gets one new login and one more try, as in request(); a write is
+     * sent once per try and never repeated by the transport. A redirect is returned, not followed. Only a
+     * failure to get any answer throws (Illuminate's ConnectionException), or a login that fails.
+     *
+     * @param  'get'|'post'|'put'|'patch'|'delete'  $method
+     * @param  int|null  $timeout  Seconds each try may take; null uses `timeout`.
+     *
+     * @throws FinaHttpException If the login fails.
+     * @throws FinaRemoteException If the login is refused.
+     */
+    public function requestRaw(string $method, string $url, array $data = [], ?int $timeout = null): Response
+    {
+        $token = $this->auth()->token();
+        $resp = $this->send($method, $url, $token, $data, $timeout, throw: false);
+
+        return $resp->status() === 401
+            ? $this->send($method, $url, $this->renewedToken($token), $data, $timeout, throw: false)
+            : $resp;
+    }
+
+    /**
+     * A token to try again with after FINA turned `$refused` down. The kept token is dropped only while it is
+     * still the refused one: another process may have logged in meanwhile, and its token is used, not thrown away.
+     */
+    private function renewedToken(string $refused): string
+    {
+        if ($this->tokenStore->get() === $refused) {
+            $this->auth()->forgetToken();
+        }
+
+        return $this->auth()->token();
+    }
+
+    /**
+     * A redirect is not an answer to the request: without this an unfollowed 3xx would read as an empty success.
+     *
+     * @throws FinaHttpException
+     */
+    private function answered(Response $resp): Response
+    {
+        if ($resp->redirect()) {
+            throw new FinaHttpException($resp->status(), $resp->body());
+        }
+
+        return $resp;
+    }
+
+    /**
      * Whether a request writes to FINA (save* / update* / fulfillment*). A write is never repeated by the
      * transport: a timeout or a 5xx after FINA saved the document would create it twice.
      */
@@ -256,9 +346,9 @@ final class FinaClient
             && (str_starts_with($last, 'save') || str_starts_with($last, 'update') || str_starts_with($last, 'fulfillment'));
     }
 
-    private function send(string $method, string $url, string $token, array $data = []): Response
+    private function send(string $method, string $url, string $token, array $data = [], ?int $timeout = null, bool $throw = true): Response
     {
-        $req = $this->http($token, retry: ! self::isWrite($method, $url));
+        $req = $this->http($token, retry: ! self::isWrite($method, $url), timeout: $timeout, throw: $throw);
 
         return match (strtolower($method)) {
             'get' => $req->get($url, $data),
