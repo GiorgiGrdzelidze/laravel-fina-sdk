@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.1] - 2026-12-22
+
+### Fixed
+- `ProductMovePayload` refuses `t_payer` other than 1/2 and `t_type` outside 1/2/3/4/6/7 before sending, as `ProductOutPayload` and `CustomerReturnPayload` have since 0.2.2. It took any value from 0 up, so a move with `t_payer` 0 passed the check and FINA answered `saveDocProductMove` with HTTP 400 (`The field t_payer must be between 1 and 2.`). FINA's own POS stores `t_payer` 0 on a move carried by hand, so a value read from such a document cannot be sent back unchanged. The refusal of `t_payer` 0 was seen on a real FINA; the list of `t_type` values is the document's, of which 1 and 4 were accepted by a real FINA on a move (4 with `t_payer` 1 and no driver, addresses or car).
+
 ## [0.4.0] - 2026-12-19
 
 Transport safety. No endpoint, payload or DTO changes.

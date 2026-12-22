@@ -19,6 +19,7 @@ use Fina\Sdk\Laravel\Operation\Dto\Loyalty\LoyaltyGroupPayload;
 use Fina\Sdk\Laravel\Operation\Dto\Production\AdvProductionLine;
 use Fina\Sdk\Laravel\Operation\Dto\Production\AdvProductionPayload;
 use Fina\Sdk\Laravel\Operation\Dto\ProductLine;
+use Fina\Sdk\Laravel\Operation\Dto\ProductMovePayload;
 use Fina\Sdk\Laravel\Operation\Dto\ProductOutPayload;
 use Fina\Sdk\Laravel\Support\PayloadValidator;
 use Fina\Sdk\Laravel\Tests\TestCase;
@@ -188,6 +189,32 @@ final class WriteSafetyTest extends TestCase
         }
         PayloadValidator::validate($this->productOut(['wType' => 3, 'tType' => 7, 'tPayer' => 2]));
         $this->addToAssertionCount(1);
+    }
+
+    public function test_a_goods_move_takes_only_the_transport_values_of_the_document(): void
+    {
+        // FINA's own POS stores t_payer 0 on a move carried by hand, and its API refuses it:
+        // HTTP 400 {"errors":{"TransportCostPayer":["The field t_payer must be between 1 and 2."]}} (2026-12-22)
+        $move = fn (array $over): ProductMovePayload => new ProductMovePayload(...array_merge([
+            'id' => 0, 'date' => CarbonImmutable::parse('2026-12-22'), 'numPrefix' => '', 'num' => 0, 'purpose' => 'x',
+            'storeFrom' => 4, 'storeTo' => 2, 'user' => 1, 'staff' => 0, 'makeEntry' => true, 'tType' => 4, 'tPayer' => 1, 'wCost' => 0.0, 'foreign' => false,
+            'products' => [new ProductLine(id: 2, quantity: 1.0)],
+        ], $over));
+
+        foreach ([['tPayer' => 0], ['tPayer' => 3], ['tType' => 0], ['tType' => 5]] as $bad) {
+            try {
+                PayloadValidator::validate($move($bad));
+                $this->fail('accepted '.json_encode($bad));
+            } catch (FinaValidationException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+        // every kind of transport the document lists, with either payer; 4 with payer 1 and no driver is what a real FINA took
+        foreach ([[4, 1], [1, 2], [2, 1], [3, 2], [6, 1], [7, 2]] as [$type, $payer]) {
+            $good = ['tType' => $type, 'tPayer' => $payer];
+            PayloadValidator::validate($move($good));
+            $this->addToAssertionCount(1);
+        }
     }
 
     public function test_an_error_on_a_save_carries_the_whole_answer_including_the_id(): void

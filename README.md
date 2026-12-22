@@ -874,14 +874,14 @@ composer ci
 | `PdfJournalFixturesTest` | 16 | | Every journal and report fed with the documentation's examples |
 | `TypedDocumentsTest` | 7 | | Typed getDoc* DTOs from the documentation's examples |
 | `RestAndRetailDocTest` | 9 | | Product rest and retail documents |
-| `WriteSafetyTest` | 18 | | Writes never repeated by the transport (incl. 10.0 writes), refusals before sending |
+| `WriteSafetyTest` | 19 | | Writes never repeated by the transport (incl. 10.0 writes), refusals before sending |
 | `PdfParityTest` | 3 | | Every method of the 10.0 table of contents is referenced in `src/` |
 | `Pdf10EndpointsTest` | 51 | | The 16 new 10.0 methods against the document's examples; every field a new DTO's answer lacks is `null` |
 | `Pdf10ResponseFieldsTest` | 13 | | 10.0 response fields on existing DTOs; absent fields stay `null` |
 | `Pdf10PayloadsTest` | 37 | | 10.0 payloads and request fields; existing payloads byte-identical to 0.2.5 |
 | `TokenLifetimeAndTenantTest` | 47 | | `valid_to` (UTC) cache lifetime in three app zones, `tenant_key` header, validation and cache isolation |
 | `TransportSafetyTest` | 8 | | No redirect followed, login and connect limits, token renewal across processes, `requestRaw()` |
-| **Total** | **351** | **1622** | |
+| **Total** | **352** | **1632** | |
 
 ### Live integration suite (read-only)
 

@@ -93,8 +93,9 @@ final class ProductMovePayload implements ValidatesPayload
             'staff' => ['required', 'integer', 'min:0'],
 
             'make_entry' => ['required', 'boolean'],
-            't_type' => ['required', 'integer', 'min:0'],
-            't_payer' => ['required', 'integer', 'min:0'],
+            // t_payer 0 is refused by FINA on a move too (HTTP 400), though a move made in its own POS reads back with 0; the t_type list is the document's
+            't_type' => ['required', 'integer', 'in:1,2,3,4,6,7'],
+            't_payer' => ['required', 'integer', 'in:1,2'],
             'w_cost' => ['required', 'numeric', 'gte:0'],
             'foreign' => ['required', 'boolean'],
 
